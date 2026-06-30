@@ -7,8 +7,10 @@ import type {
   GitResetMode
 } from "@/backend/types";
 
+import { CheckboxDropdown, CheckboxDropdownChange } from "./checkboxDropdown";
 import { Dropdown } from "./dropdown";
 import { Graph } from "./graph";
+import { getAuthorOptions, projectVisibleCommits } from "./utils/authorFilter";
 import { getMonth, pad2 } from "./utils/date";
 import { addListenerToClass, blinkHeadRow, insertAfter } from "./utils/dom";
 import { arraysEqual, ELLIPSIS, refInvalid } from "./utils/git";
@@ -21,8 +23,10 @@ class GitGraphView {
   private gitBranches: string[] = [];
   private gitBranchHead: string | null = null;
   private commits: GitCommitNode[] = [];
+  private visibleCommits: GitCommitNode[] = [];
   private commitHead: string | null = null;
   private commitLookup: { [hash: string]: number } = {};
+  private rawCommitLookup: { [hash: string]: number } = {};
   private avatars: AvatarImageCollection = {};
   private currentBranch: string | null = null;
   private currentRepo!: string;
@@ -38,6 +42,7 @@ class GitGraphView {
   private footerElem: HTMLElement;
   private repoDropdown: Dropdown;
   private branchDropdown: Dropdown;
+  private authorDropdown: CheckboxDropdown;
   private showRemoteBranchesElem: HTMLInputElement;
   private scrollShadowElem: HTMLElement;
 
@@ -61,6 +66,7 @@ class GitGraphView {
       this.maxCommits = this.config.initialLoadCommits;
       this.expandedCommit = null;
       this.currentBranch = null;
+      this.authorDropdown.setOptions([]);
       this.saveState();
       sendMessage({ command: "selectRepo", repo: value });
       this.refresh(true);
@@ -72,6 +78,9 @@ class GitGraphView {
       this.saveState();
       this.renderShowLoading();
       this.requestLoadCommits(true, () => {});
+    });
+    this.authorDropdown = new CheckboxDropdown("authorSelect", l10n.authors, (change) => {
+      this.updateAuthorFilter(change);
     });
     this.showRemoteBranchesElem = <HTMLInputElement>(
       document.getElementById("showRemoteBranchesCheckbox")!
@@ -120,6 +129,7 @@ class GitGraphView {
 
   /* Loading Data */
   public loadRepos(repos: GG.GitRepoSet, lastActiveRepo: string | null) {
+    for (const state of Object.values(repos)) state.hiddenAuthorIds ??= [];
     this.gitRepos = repos;
     this.saveState();
 
@@ -132,6 +142,7 @@ class GitGraphView {
           : repoPaths[0];
       this.saveState();
       changedRepo = true;
+      this.authorDropdown.setOptions([]);
     }
 
     let options = [],
@@ -223,61 +234,95 @@ class GitGraphView {
       )
     ) {
       if (this.commits.length > 0 && this.commits[0].hash === "*") {
-        this.commits[0] = commits[0];
+        this.commits[0] = this.localizeUncommittedChanges(commits[0]);
+        this.applyAuthorFilter();
         this.saveState();
-        this.renderUncommitedChanges();
       }
       this.triggerLoadCommitsCallback(false);
       return;
     }
 
     this.moreCommitsAvailable = moreAvailable;
-    this.commits = commits;
+    this.commits = commits.map((commit) =>
+      commit.hash === "*" ? this.localizeUncommittedChanges(commit) : commit
+    );
     this.commitHead = commitHead;
-    if (this.commits.length > 0 && this.commits[0].hash === "*") {
-      const match = this.commits[0].message.match(/\((\d+)\)$/);
-      const count = match ? match[1] : "?";
-      this.commits[0].message = l10n.uncommittedChanges.replace("{0}", count);
-    }
-    this.commitLookup = {};
+    this.applyAuthorFilter();
     this.saveState();
 
-    let i: number,
-      expandedCommitVisible = false,
-      avatarsNeeded: { [email: string]: string[] } = {};
-    for (i = 0; i < this.commits.length; i++) {
-      this.commitLookup[this.commits[i].hash] = i;
-      if (this.expandedCommit !== null && this.expandedCommit.hash === this.commits[i].hash)
-        expandedCommitVisible = true;
-      if (
-        this.config.fetchAvatars &&
-        typeof this.avatars[this.commits[i].email] !== "string" &&
-        this.commits[i].email !== ""
-      ) {
-        if (typeof avatarsNeeded[this.commits[i].email] === "undefined") {
-          avatarsNeeded[this.commits[i].email] = [this.commits[i].hash];
-        } else {
-          avatarsNeeded[this.commits[i].email].push(this.commits[i].hash);
-        }
-      }
-    }
-
-    this.graph.loadCommits(this.commits, this.commitHead, this.commitLookup);
-
-    if (this.expandedCommit !== null && !expandedCommitVisible) {
-      this.expandedCommit = null;
-      this.saveState();
-    }
-    this.render();
-
     this.triggerLoadCommitsCallback(true);
-    this.fetchAvatars(avatarsNeeded);
   }
   private triggerLoadCommitsCallback(changes: boolean) {
     if (this.loadCommitsCallback !== null) {
       this.loadCommitsCallback(changes);
       this.loadCommitsCallback = null;
     }
+  }
+
+  private localizeUncommittedChanges(commit: GitCommitNode) {
+    const match = commit.message.match(/\((\d+)\)$/);
+    const count = match ? match[1] : "?";
+    return { ...commit, message: l10n.uncommittedChanges.replace("{0}", count) };
+  }
+
+  private updateAuthorFilter(change: CheckboxDropdownChange) {
+    const repoState = this.gitRepos[this.currentRepo];
+    const hiddenAuthorIds = new Set(repoState.hiddenAuthorIds ?? []);
+    if (change.type === "toggle") {
+      if (change.checked) {
+        hiddenAuthorIds.delete(change.value);
+      } else {
+        hiddenAuthorIds.add(change.value);
+      }
+    } else if (change.type === "selectAll") {
+      hiddenAuthorIds.clear();
+    } else {
+      for (const value of change.values) hiddenAuthorIds.add(value);
+    }
+    repoState.hiddenAuthorIds = [...hiddenAuthorIds].toSorted();
+    sendMessage({ command: "saveRepoState", repo: this.currentRepo, state: repoState });
+    this.applyAuthorFilter();
+    this.saveState();
+  }
+
+  private applyAuthorFilter() {
+    const hiddenAuthorIds = new Set(this.gitRepos[this.currentRepo]?.hiddenAuthorIds ?? []);
+    const authorOptions = getAuthorOptions(this.commits);
+    this.authorDropdown.setOptions(
+      authorOptions.map((author) => ({
+        name: author.name,
+        value: author.id,
+        checked: !hiddenAuthorIds.has(author.id)
+      }))
+    );
+
+    this.visibleCommits = projectVisibleCommits(this.commits, hiddenAuthorIds);
+    this.commitLookup = {};
+    this.rawCommitLookup = {};
+    const avatarsNeeded: { [email: string]: string[] } = {};
+    for (let i = 0; i < this.commits.length; i++) this.rawCommitLookup[this.commits[i].hash] = i;
+    for (let i = 0; i < this.visibleCommits.length; i++) {
+      const commit = this.visibleCommits[i];
+      this.commitLookup[commit.hash] = i;
+      if (
+        this.config.fetchAvatars &&
+        typeof this.avatars[commit.email] !== "string" &&
+        commit.email !== ""
+      ) {
+        (avatarsNeeded[commit.email] ??= []).push(commit.hash);
+      }
+    }
+
+    if (
+      this.expandedCommit !== null &&
+      typeof this.commitLookup[this.expandedCommit.hash] === "undefined"
+    ) {
+      this.expandedCommit = null;
+    }
+
+    this.graph.loadCommits(this.visibleCommits, this.commitHead, this.commitLookup);
+    this.render();
+    this.fetchAvatars(avatarsNeeded);
   }
 
   public loadAvatar(email: string, image: string) {
@@ -382,18 +427,24 @@ class GitGraphView {
     let colHeadersElem = document.getElementById("tableColHeaders");
     if (colHeadersElem === null) return;
     let headerHeight = colHeadersElem.clientHeight + 1,
+      emptyFilterElem = document.querySelector<HTMLElement>(".emptyAuthorFilter"),
       expandedCommitElem =
         this.expandedCommit !== null ? document.getElementById("commitDetails") : null;
     this.config.grid.expandY =
       expandedCommitElem !== null
         ? expandedCommitElem.getBoundingClientRect().height
         : this.config.grid.expandY;
+    if (this.visibleCommits.length === 0) {
+      this.graph.clear();
+      return;
+    }
     this.config.grid.y =
-      this.commits.length > 0
+      this.visibleCommits.length > 0
         ? (this.tableElem.children[0].clientHeight -
             headerHeight -
+            (emptyFilterElem !== null ? emptyFilterElem.clientHeight : 0) -
             (this.expandedCommit !== null ? this.config.grid.expandY : 0)) /
-          this.commits.length
+          this.visibleCommits.length
         : this.config.grid.y;
     this.config.grid.offsetY = headerHeight + this.config.grid.y / 2;
     this.graph.render(this.expandedCommit);
@@ -401,67 +452,77 @@ class GitGraphView {
   private renderTable() {
     let html = `<tr id="tableColHeaders"><th id="tableHeaderGraphCol" class="tableColHeader">${l10n.graph}</th><th class="tableColHeader">${l10n.description}</th><th class="tableColHeader">${l10n.date}</th><th class="tableColHeader">${l10n.author}</th><th class="tableColHeader">${l10n.commit}</th></tr>`,
       i,
-      currentHash = this.commits.length > 0 && this.commits[0].hash === "*" ? "*" : this.commitHead;
-    for (i = 0; i < this.commits.length; i++) {
+      currentHash =
+        this.visibleCommits.length > 0 && this.visibleCommits[0].hash === "*"
+          ? "*"
+          : this.commitHead;
+    for (i = 0; i < this.visibleCommits.length; i++) {
       let refs = "",
-        message = escapeHtml(this.commits[i].message),
-        date = getCommitDate(this.commits[i].date),
+        message = escapeHtml(this.visibleCommits[i].message),
+        date = getCommitDate(this.visibleCommits[i].date),
         j,
         refName,
         refActive,
         refHtml;
-      for (j = 0; j < this.commits[i].refs.length; j++) {
-        refName = escapeHtml(this.commits[i].refs[j].name);
+      for (j = 0; j < this.visibleCommits[i].refs.length; j++) {
+        refName = escapeHtml(this.visibleCommits[i].refs[j].name);
         refActive =
-          this.commits[i].refs[j].type === "head" &&
-          this.commits[i].refs[j].name === this.gitBranchHead;
+          this.visibleCommits[i].refs[j].type === "head" &&
+          this.visibleCommits[i].refs[j].name === this.gitBranchHead;
         refHtml =
           '<span class="gitRef ' +
-          this.commits[i].refs[j].type +
+          this.visibleCommits[i].refs[j].type +
           (refActive ? " active" : "") +
           '" data-name="' +
           refName +
           '">' +
-          (this.commits[i].refs[j].type === "tag" ? svgIcons.tag : svgIcons.branch) +
+          (this.visibleCommits[i].refs[j].type === "tag" ? svgIcons.tag : svgIcons.branch) +
           refName +
           "</span>";
         refs = refActive ? refHtml + refs : refs + refHtml;
       }
       html +=
         "<tr " +
-        (this.commits[i].hash !== "*"
-          ? 'class="commit" data-hash="' + this.commits[i].hash + '"'
+        (this.visibleCommits[i].hash !== "*"
+          ? 'class="commit" data-hash="' + this.visibleCommits[i].hash + '"'
           : 'class="unsavedChanges"') +
         ' data-id="' +
         i +
         '" data-color="' +
         this.graph.getVertexColour(i) +
         '"><td></td><td>' +
-        (this.commits[i].hash === this.commitHead ? '<span class="commitHeadDot"></span>' : "") +
+        (this.visibleCommits[i].hash === this.commitHead
+          ? '<span class="commitHeadDot"></span>'
+          : "") +
         refs +
-        (this.commits[i].hash === currentHash ? "<b>" + message + "</b>" : message) +
+        (this.visibleCommits[i].hash === currentHash ? "<b>" + message + "</b>" : message) +
         '</td><td title="' +
         date.title +
         '">' +
         date.value +
         '</td><td title="' +
-        escapeHtml(this.commits[i].author + " <" + this.commits[i].email + ">") +
+        escapeHtml(this.visibleCommits[i].author + " <" + this.visibleCommits[i].email + ">") +
         '">' +
         (this.config.fetchAvatars
           ? '<span class="avatar" data-email="' +
-            escapeHtml(this.commits[i].email) +
+            escapeHtml(this.visibleCommits[i].email) +
             '">' +
-            (typeof this.avatars[this.commits[i].email] === "string"
-              ? '<img class="avatarImg" src="' + this.avatars[this.commits[i].email] + '">'
+            (typeof this.avatars[this.visibleCommits[i].email] === "string"
+              ? '<img class="avatarImg" src="' + this.avatars[this.visibleCommits[i].email] + '">'
               : "") +
             "</span>"
           : "") +
-        escapeHtml(this.commits[i].author) +
+        escapeHtml(this.visibleCommits[i].author) +
         '</td><td title="' +
-        escapeHtml(this.commits[i].hash) +
+        escapeHtml(this.visibleCommits[i].hash) +
         '">' +
-        abbrevCommit(this.commits[i].hash) +
+        abbrevCommit(this.visibleCommits[i].hash) +
         "</td></tr>";
+    }
+    const hasVisibleCommittedRows = this.visibleCommits.some((commit) => commit.hash !== "*");
+    const hasRawCommittedRows = this.commits.some((commit) => commit.hash !== "*");
+    if (!hasVisibleCommittedRows && hasRawCommittedRows) {
+      html += `<tr class="emptyAuthorFilter"><td colspan="5">${l10n.noCommitsMatchAuthors}</td></tr>`;
     }
     this.tableElem.innerHTML = "<table>" + html + "</table>";
     this.footerElem.innerHTML = this.moreCommitsAvailable
@@ -594,7 +655,8 @@ class GitGraphView {
           {
             title: l10n.cherryPick + ELLIPSIS,
             onClick: () => {
-              if (this.commits[this.commitLookup[hash]].parentHashes.length === 1) {
+              const rawCommit = this.commits[this.rawCommitLookup[hash]];
+              if (rawCommit.parentHashes.length === 1) {
                 showConfirmationDialog(
                   l10n.dialogCherryPickConfirm.replace(
                     "{0}",
@@ -611,16 +673,14 @@ class GitGraphView {
                   sourceElem
                 );
               } else {
-                let options = this.commits[this.commitLookup[hash]].parentHashes.map(
-                  (parentHash, index) => ({
-                    name:
-                      abbrevCommit(parentHash) +
-                      (typeof this.commitLookup[parentHash] === "number"
-                        ? ": " + this.commits[this.commitLookup[parentHash]].message
-                        : ""),
-                    value: (index + 1).toString()
-                  })
-                );
+                let options = rawCommit.parentHashes.map((parentHash, index) => ({
+                  name:
+                    abbrevCommit(parentHash) +
+                    (typeof this.rawCommitLookup[parentHash] === "number"
+                      ? ": " + this.commits[this.rawCommitLookup[parentHash]].message
+                      : ""),
+                  value: (index + 1).toString()
+                }));
                 showSelectDialog(
                   l10n.dialogCherryPickConfirm.replace(
                     "{0}",
@@ -645,7 +705,8 @@ class GitGraphView {
           {
             title: l10n.revert + ELLIPSIS,
             onClick: () => {
-              if (this.commits[this.commitLookup[hash]].parentHashes.length === 1) {
+              const rawCommit = this.commits[this.rawCommitLookup[hash]];
+              if (rawCommit.parentHashes.length === 1) {
                 showConfirmationDialog(
                   l10n.dialogRevertConfirm.replace(
                     "{0}",
@@ -662,16 +723,14 @@ class GitGraphView {
                   sourceElem
                 );
               } else {
-                let options = this.commits[this.commitLookup[hash]].parentHashes.map(
-                  (parentHash, index) => ({
-                    name:
-                      abbrevCommit(parentHash) +
-                      (typeof this.commitLookup[parentHash] === "number"
-                        ? ": " + this.commits[this.commitLookup[parentHash]].message
-                        : ""),
-                    value: (index + 1).toString()
-                  })
-                );
+                let options = rawCommit.parentHashes.map((parentHash, index) => ({
+                  name:
+                    abbrevCommit(parentHash) +
+                    (typeof this.rawCommitLookup[parentHash] === "number"
+                      ? ": " + this.commits[this.rawCommitLookup[parentHash]].message
+                      : ""),
+                  value: (index + 1).toString()
+                }));
                 showSelectDialog(
                   l10n.dialogRevertConfirm.replace(
                     "{0}",
@@ -909,17 +968,6 @@ class GitGraphView {
       this.checkoutBranchAction(sourceElem, unescapeHtml(sourceElem.dataset.name!));
     });
   }
-  private renderUncommitedChanges() {
-    let date = getCommitDate(this.commits[0].date);
-    document.getElementsByClassName("unsavedChanges")[0].innerHTML =
-      "<td></td><td><b>" +
-      escapeHtml(this.commits[0].message) +
-      '</b></td><td title="' +
-      date.title +
-      '">' +
-      date.value +
-      '</td><td title="* <>">*</td><td title="*">*</td>';
-  }
   private renderShowLoading() {
     hideDialogAndContextMenu();
     this.graph.clear();
@@ -1072,6 +1120,7 @@ class GitGraphView {
         fontFamily = ff;
         this.repoDropdown.refresh();
         this.branchDropdown.refresh();
+        this.authorDropdown.refresh();
       }
     }).observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
   }

@@ -10,6 +10,13 @@ export function getWebviewLocalizedStrings() {
     // UI labels
     repo: l10n.t("ui.repo"),
     branch: l10n.t("ui.branch"),
+    authors: l10n.t("ui.authors"),
+    allAuthors: l10n.t("ui.allAuthors"),
+    noAuthors: l10n.t("ui.noAuthors"),
+    selectedAuthors: l10n.t("ui.selectedAuthors"),
+    selectAll: l10n.t("ui.selectAll"),
+    clearAll: l10n.t("ui.clearAll"),
+    noCommitsMatchAuthors: l10n.t("ui.noCommitsMatchAuthors"),
     showRemoteBranches: l10n.t("ui.showRemoteBranches"),
     refresh: l10n.t("ui.refresh"),
     locateHead: l10n.t("ui.locateHead"),

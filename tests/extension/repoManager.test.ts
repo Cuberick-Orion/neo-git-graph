@@ -9,8 +9,16 @@ import { GitRepoSet } from "@/types";
 
 import { makeRepo } from "@tests/backend/helpers";
 
-function makeManager(initialRepos: GitRepoSet = {}) {
-  const store = { repos: { ...initialRepos } };
+function makeManager(initialRepos: GitRepoSet = {}, preserveLegacyState = false) {
+  const repos = preserveLegacyState
+    ? { ...initialRepos }
+    : Object.fromEntries(
+        Object.entries(initialRepos).map(([repo, state]) => [
+          repo,
+          { ...state, hiddenAuthorIds: state.hiddenAuthorIds ?? [] }
+        ])
+      );
+  const store = { repos };
   let saveCount = 0;
   const extensionState = {
     getRepos: () => store.repos,
@@ -35,11 +43,20 @@ function makeManager(initialRepos: GitRepoSet = {}) {
 }
 
 suite("repoManager", () => {
+  test("migrates and persists missing legacy author exclusions", () => {
+    const { store, getSaveCount } = makeManager({ "/ws/a": { columnWidths: null } }, true);
+    assert.deepStrictEqual(store.repos["/ws/a"], {
+      columnWidths: null,
+      hiddenAuthorIds: []
+    });
+    assert.strictEqual(getSaveCount(), 1);
+  });
+
   suite("addRepo", () => {
     test("adds a repo with null columnWidths", () => {
       const { manager, store } = makeManager();
       manager.addRepo("/ws/a");
-      assert.deepStrictEqual(store.repos["/ws/a"], { columnWidths: null });
+      assert.deepStrictEqual(store.repos["/ws/a"], { columnWidths: null, hiddenAuthorIds: [] });
     });
 
     test("persists after adding", () => {
@@ -67,7 +84,10 @@ suite("repoManager", () => {
     test("updates the state of an existing repo", () => {
       const { manager, store } = makeManager({ "/ws/a": { columnWidths: null } });
       manager.setRepoState("/ws/a", { columnWidths: [100, 200] });
-      assert.deepStrictEqual(store.repos["/ws/a"], { columnWidths: [100, 200] });
+      assert.deepStrictEqual(store.repos["/ws/a"], {
+        columnWidths: [100, 200],
+        hiddenAuthorIds: []
+      });
     });
 
     test("persists after updating state", () => {

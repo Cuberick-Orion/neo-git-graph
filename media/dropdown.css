@@ -120,3 +120,50 @@
   user-select: none;
   font-style: italic;
 }
+
+.checkboxDropdown .dropdownCurrentValue {
+  min-width: 140px;
+  padding-right: 22px;
+}
+.checkboxDropdown .dropdownMenu {
+  box-sizing: border-box;
+  width: min(360px, calc(100vw - 16px));
+  min-width: min(280px, calc(100vw - 16px));
+  max-width: none;
+  right: auto;
+  left: 0;
+  overflow-y: auto;
+  max-height: 340px;
+}
+.checkboxDropdownActions {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 8px 4px;
+}
+.checkboxDropdownAction {
+  border: 0;
+  padding: 2px;
+  background: transparent;
+  color: var(--vscode-textLink-foreground);
+  cursor: pointer;
+  font: inherit;
+}
+.checkboxDropdownAction:hover {
+  color: var(--vscode-textLink-activeForeground);
+  text-decoration: underline;
+}
+.checkboxDropdownOption {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.checkboxDropdownOption input {
+  flex: 0 0 auto;
+  margin: 0;
+}
+.checkboxDropdownOption span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

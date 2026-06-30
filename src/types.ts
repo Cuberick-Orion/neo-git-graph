@@ -9,6 +9,7 @@ import {
 export type GitRepoSet = { [repo: string]: GitRepoState };
 export type GitRepoState = {
   columnWidths: number[] | null;
+  hiddenAuthorIds?: string[];
 };
 
 export type GitGraphViewState = {

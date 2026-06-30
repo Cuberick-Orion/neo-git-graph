@@ -87,6 +87,12 @@ body.unableToLoad p {
   line-height: 24px;
   padding: 0 4px;
 }
+.emptyAuthorFilter td {
+  padding: 24px;
+  color: var(--vscode-descriptionForeground);
+  text-align: center;
+  font-style: italic;
+}
 #commitTable th {
   border-bottom: 1px solid rgba(128, 128, 128, 0.5);
   line-height: 18px;
@@ -372,7 +378,7 @@ svg.fileIcon {
   left: 0;
   right: 0;
   top: 0;
-  padding: 4px 96px 4px 0;
+  padding: 4px 224px 4px 0;
   border-bottom: 1px solid rgba(128, 128, 128, 0.5);
   line-height: 32px;
   text-align: center;
@@ -381,12 +387,14 @@ svg.fileIcon {
 }
 #repoControl,
 #branchControl,
+#authorControl,
 #showRemoteBranchesControl {
   white-space: nowrap;
   margin: 0 10px;
 }
 #repoSelect,
-#branchSelect {
+#branchSelect,
+#authorSelect {
   margin-left: 3px;
 }
 #showRemoteBranchesCheckbox {

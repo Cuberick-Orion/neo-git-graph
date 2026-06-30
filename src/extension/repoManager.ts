@@ -23,6 +23,14 @@ export function createRepoManager(
   config: Config
 ) {
   let repos = extensionState.getRepos();
+  let migratedRepoState = false;
+  for (const state of Object.values(repos)) {
+    if (!Array.isArray(state.hiddenAuthorIds)) {
+      state.hiddenAuthorIds = [];
+      migratedRepoState = true;
+    }
+  }
+  if (migratedRepoState) extensionState.saveRepos(repos);
   let viewCallback: ((repos: GitRepoSet, numRepos: number) => void) | null = null;
 
   function getRepos() {
@@ -58,7 +66,7 @@ export function createRepoManager(
   }
 
   function addRepo(repo: string) {
-    repos[repo] = { columnWidths: null };
+    repos[repo] = { columnWidths: null, hiddenAuthorIds: [] };
     extensionState.saveRepos(repos);
   }
 
@@ -76,6 +84,7 @@ export function createRepoManager(
   }
 
   function setRepoState(repo: string, state: GitRepoState) {
+    state.hiddenAuthorIds ??= [];
     repos[repo] = state;
     extensionState.saveRepos(repos);
   }
